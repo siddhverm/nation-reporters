@@ -107,20 +107,25 @@ export default function HomePage() {
       setLoading(true);
 
       const fetchArticles = async (): Promise<Article[]> => {
+        let requestFailed = false;
         try {
-          const { articles, notice } = await fetchArticlesForUiLanguage(lang);
-          if (notice) setDataNotice(notice);
-          else setDataNotice(null);
-          if (articles.length > 0) {
+          const { articles, notice, failed } = await fetchArticlesForUiLanguage(lang);
+          requestFailed = Boolean(failed);
+          if (!failed && notice) setDataNotice(notice);
+          else if (!failed) setDataNotice(null);
+          if (!failed && articles.length > 0) {
             if (typeof window !== 'undefined') {
               localStorage.setItem(cacheKey, JSON.stringify(articles.slice(0, 120)));
             }
             return withFallbackArticles(articles as Article[]);
           }
-          if (typeof window !== 'undefined') {
+          // A timeout is not an empty catalogue — keep the last good list.
+          if (!failed && typeof window !== 'undefined') {
             localStorage.removeItem(cacheKey);
           }
-        } catch { /* fall through */ }
+        } catch {
+          requestFailed = true;
+        }
 
         if (typeof window !== 'undefined') {
           const cached = localStorage.getItem(cacheKey);
@@ -136,9 +141,11 @@ export default function HomePage() {
           }
         }
         setDataNotice(
-          lang === 'en'
-            ? 'No published stories available. Run ingestion from Admin → Sources.'
-            : `No stories in ${lang.toUpperCase()} yet. Run ingestion or switch language.`,
+          requestFailed
+            ? 'Live feed temporarily unavailable. Please refresh in a moment.'
+            : lang === 'en'
+              ? 'No published stories available. Run ingestion from Admin → Sources.'
+              : `No stories in ${lang.toUpperCase()} yet. Run ingestion or switch language.`,
         );
         return [];
       };

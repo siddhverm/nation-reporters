@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { GoogleGenerativeAI, GenerativeModel } from '@google/generative-ai';
-import { DEFAULT_TEXT_FALLBACKS, DEFAULT_TEXT_MODEL, ModelSelector, classifyAiError, parseModelList } from '../../common/gemini-models.util';
+import { DEFAULT_TEXT_FALLBACKS, DEFAULT_TEXT_MODEL, ModelSelector, classifyAiError, isTransientGeminiMessage, parseModelList } from '../../common/gemini-models.util';
 
 @Injectable()
 export class GeminiClient {
@@ -31,6 +31,11 @@ export class GeminiClient {
       this.models.set(name, m);
     }
     return m;
+  }
+
+  /** Overridable in tests so 503 backoff does not wait. */
+  private sleep(ms: number): Promise<void> {
+    return new Promise((r) => setTimeout(r, ms));
   }
 
   private async throttle() {
@@ -69,7 +74,13 @@ export class GeminiClient {
         if (is429 && attempt < retries) {
           const backoff = Math.pow(2, attempt + 1) * 5000; // 10s, 20s, 40s
           this.logger.warn(`Rate limited — retrying in ${backoff / 1000}s (attempt ${attempt + 1}/${retries})`);
-          await new Promise((r) => setTimeout(r, backoff));
+          await this.sleep(backoff);
+          continue;
+        }
+        if (isTransientGeminiMessage(msg) && attempt < retries) {
+          const backoff = 400 * Math.pow(2, attempt); // 400ms, 800ms, 1.6s
+          this.logger.warn(`Gemini unavailable — retrying in ${backoff}ms (attempt ${attempt + 1}/${retries})`);
+          await this.sleep(backoff);
           continue;
         }
         throw err;

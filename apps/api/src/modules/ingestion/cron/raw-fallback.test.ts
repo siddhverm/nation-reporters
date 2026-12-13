@@ -67,10 +67,24 @@ describe('raw fallback when the AI rewrite is unavailable/rejected', () => {
     expect(created).toHaveLength(0);
   });
 
-  it('caps held drafts per run', async () => {
+  it('caps held drafts per language, so another language still gets a draft', async () => {
     const { svc, created } = make({ RAW_FALLBACK_MAX_DRAFTS_PER_RUN: '2' });
     for (let i = 0; i < 4; i++) await svc.publishRaw({ ...ingested(), id: `i${i}` }, source());
     expect(created).toHaveLength(2);
+    const ok = await svc.publishRaw({ ...ingested(), id: 'hi1' }, source('hi'));
+    expect(ok).toBe(false);
+    expect(created).toHaveLength(3);
+    expect(created[2].language).toBe('hi');
+  });
+
+  it('does not publish a pre-fix RAW backlog row', async () => {
+    const { svc, created } = make({ RAW_FALLBACK_MODE: 'placeholder' });
+    const ok = await svc.publishRaw(
+      { ...ingested(), fetchedAt: new Date('2026-12-09T09:00:00.000Z') },
+      source(),
+    );
+    expect(ok).toBe(false);
+    expect(created).toHaveLength(0);
   });
 
   it('an outlet-only headline is replaced and the source body is still not stored', async () => {

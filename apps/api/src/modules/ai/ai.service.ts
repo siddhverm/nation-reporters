@@ -4,7 +4,8 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { GeminiClient } from './gemini.client';
 import { scrubSourceMentionsInTitle } from '../../common/source-scrub.util';
 import { titleTooShort } from './rewrite-quality.util';
-import { classifyAiError, shortReason, type AiErrorKind } from '../../common/gemini-models.util';
+import { classifyAiError, isTransientGeminiMessage, shortReason, type AiErrorKind } from '../../common/gemini-models.util';
+import { isPreFixIngestedBacklog } from '../ingestion/feed-scheduling.util';
 import {
   fetchArticlePlainText,
   MIN_SOURCE_ARTICLE_PLAIN_CHARS,
@@ -184,6 +185,13 @@ export class AiService {
       sourceUrl: ingested.sourceUrl ?? null,
     };
 
+    // Archived backlog (migration sets SKIPPED) and anything fetched before the cutoff
+    // must never be rewritten into a public story. New inserts are RAW and newer than the cutoff.
+    if (ingested.status === 'SKIPPED' || isPreFixIngestedBacklog(ingested.fetchedAt)) {
+      this.logger.warn(`refusing to publish backlog ingested item ${ingestedArticleId}`);
+      return null;
+    }
+
     await this.prisma.ingestedArticle.update({
       where: { id: ingestedArticleId },
       data: { status: 'PROCESSING' },
@@ -236,7 +244,7 @@ export class AiService {
       // 1. Rewrite: simple-language headline, "in brief" summary, key points and full-coverage body,
       //    in original wording (quality gate rejects copied phrasing / lost numbers).
       const {
-        data: rewriteRaw, tokensUsed: rwTokens, needsReview: factsNeedReview,
+        data: rewriteRaw, tokensUsed: rwTokens, needsReview: factsNeedReview, assessment,
       } = await this.rewriteWithQualityGate(titlePlain || ingested.sourceTitle, bodyForRewrite, language, publisherSanitize);
 
       const headlineForStrip = titlePlain || ingested.sourceTitle;
@@ -372,8 +380,22 @@ export class AiService {
       const policyAutoApprove = await this.checkAutoApprove(
         risk.score, risk.confidence, categorySlug,
       );
-      // Facts missing from the rewrite (numbers dropped) → a human checks it before it goes live.
-      const autoApprove = factsNeedReview ? false : options.forceAutoPublish ? true : policyAutoApprove;
+      // A rewrite that drops almost every figure stays in review. Mild gaps (paraphrased
+      // counts) no longer block ingestion auto-publish — that hold was leaving English
+      // stories unpublished while the wording itself had passed the copy gate.
+      const severeFactLoss = factsNeedReview && assessment.numbers.total >= 3 && assessment.numbers.ratio < 0.2;
+      if (factsNeedReview && options.forceAutoPublish && !severeFactLoss) {
+        this.logger.warn(
+          `publishing with partial numbers (ratio=${assessment.numbers.ratio.toFixed(2)}) for ${ingestedArticleId}`,
+        );
+      }
+      const autoApprove = severeFactLoss
+        ? false
+        : options.forceAutoPublish
+          ? true
+          : factsNeedReview
+            ? false
+            : policyAutoApprove;
 
       if (
         options.allowedCategories?.length &&
@@ -539,8 +561,9 @@ export class AiService {
       this.logger.error(`AI processing failed for ${ingestedArticleId}`, err);
       // Rewrite rejected / quota: keep the row RAW so it can be rewritten later; never leave source text public.
       const kind = classifyAiError(err);
-      // a retired model (config problem) or quota must not permanently SKIP the item: keep it RAW
-      const retryable = err instanceof RewriteRejectedError || kind === 'quota' || kind === 'model_not_found';
+      const transient = isTransientGeminiMessage(String((err as Error)?.message ?? err));
+      // a retired model, quota, or a transient 503 must not permanently SKIP the item: keep it RAW
+      const retryable = err instanceof RewriteRejectedError || kind === 'quota' || kind === 'model_not_found' || transient;
       await this.prisma.ingestedArticle.update({
         where: { id: ingestedArticleId },
         data: { status: retryable ? 'RAW' : 'SKIPPED' },

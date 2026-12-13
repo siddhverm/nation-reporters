@@ -128,7 +128,12 @@ async function main() {
     { name: 'The Hindu - Business', feedUrl: 'https://www.thehindu.com/business/feeder/default.rss', isTrusted: false },
     { name: 'Hindustan Times - India', feedUrl: 'https://www.hindustantimes.com/feeds/rss/india-news/rssfeed.xml', isTrusted: true },
     { name: 'India Today - India', feedUrl: 'https://www.indiatoday.in/rss/home', isTrusted: true },
-    { name: 'BBC World News', feedUrl: 'https://feeds.bbci.co.uk/news/world/rss.xml', isTrusted: false },
+    { name: 'BBC News', feedUrl: 'https://feeds.bbci.co.uk/news/rss.xml', isTrusted: true },
+    { name: 'BBC Politics', feedUrl: 'https://feeds.bbci.co.uk/news/politics/rss.xml', isTrusted: true },
+    { name: 'BBC Business', feedUrl: 'https://feeds.bbci.co.uk/news/business/rss.xml', isTrusted: true },
+    { name: 'BBC Entertainment', feedUrl: 'https://feeds.bbci.co.uk/news/entertainment_and_arts/rss.xml', isTrusted: true },
+    { name: 'BBC Technology', feedUrl: 'https://feeds.bbci.co.uk/news/technology/rss.xml', isTrusted: true },
+    { name: 'The Hindu - Entertainment', feedUrl: 'https://www.thehindu.com/entertainment/feeder/default.rss', isTrusted: true },
   ];
 
   // RSS Feed Sources — Hindi
@@ -207,7 +212,7 @@ async function main() {
   // RSS — Urdu (stable international + Pakistan)
   const urduSources: SeedSourceRow[] = [
     { name: 'BBC Urdu', feedUrl: 'https://feeds.bbci.co.uk/urdu/rss.xml', isTrusted: true, language: 'ur' },
-    { name: 'Deutsche Welle Urdu', feedUrl: 'https://rss.dw.com/rdf/rss-ur-all', isTrusted: true, language: 'ur' },
+    { name: 'Deutsche Welle Urdu', feedUrl: 'https://rss.dw.com/xml/rss-ur-all', isTrusted: true, language: 'ur' },
     { name: 'Akhbar Urdu', feedUrl: 'https://akhbarurdu.com/feed/', isTrusted: false, language: 'ur' },
     { name: 'Urdu News', feedUrl: 'https://www.urdunews.com/rss.xml', isTrusted: true, language: 'ur' },
     { name: 'News18 Urdu', feedUrl: 'https://urdu.news18.com/rss/latest.xml', isTrusted: true, language: 'ur' },
@@ -235,12 +240,12 @@ async function main() {
 
   // RSS — Turkish + Malay (DW language feeds are reliable for ingestion)
   const turkishSources: SeedSourceRow[] = [
-    { name: 'Deutsche Welle Turkish', feedUrl: 'https://rss.dw.com/rdf/rss-tr-all', isTrusted: true },
+    { name: 'Deutsche Welle Turkish', feedUrl: 'https://rss.dw.com/xml/rss-tr-all', isTrusted: true },
     { name: 'Hurriyet Turkish', feedUrl: 'https://www.hurriyet.com.tr/rss/gundem', isTrusted: false },
   ];
 
   const malaySources: SeedSourceRow[] = [
-    { name: 'Deutsche Welle Malay', feedUrl: 'https://rss.dw.com/rdf/rss-ms-all', isTrusted: true },
+    { name: 'Deutsche Welle Malay', feedUrl: 'https://rss.dw.com/xml/rss-ms-all', isTrusted: true },
     { name: 'Astro Awani Malay', feedUrl: 'https://www.astroawani.com/rss/latest', isTrusted: false },
   ];
 
@@ -248,7 +253,6 @@ async function main() {
 
   // USA — English
   const usaSources = [
-    { name: 'AP News', feedUrl: 'https://rsshub.app/apnews/topics/apf-topnews', isTrusted: true },
     { name: 'Reuters World', feedUrl: 'https://feeds.reuters.com/reuters/worldNews', isTrusted: true },
     { name: 'NPR News', feedUrl: 'https://feeds.npr.org/1001/rss.xml', isTrusted: true },
     { name: 'ABC News', feedUrl: 'https://feeds.abcnews.com/abcnews/topstories', isTrusted: true },
@@ -260,7 +264,6 @@ async function main() {
   // UK — English
   const ukSources = [
     { name: 'BBC News UK', feedUrl: 'https://feeds.bbci.co.uk/news/uk/rss.xml', isTrusted: true },
-    { name: 'The Guardian UK', feedUrl: 'https://www.theguardian.com/uk/rss', isTrusted: true },
     { name: 'Sky News', feedUrl: 'https://feeds.skynews.com/feeds/rss/home.xml', isTrusted: true },
     { name: 'The Independent', feedUrl: 'https://www.independent.co.uk/news/uk/rss', isTrusted: true },
   ];
@@ -269,7 +272,6 @@ async function main() {
   const australiaSources = [
     { name: 'ABC Australia', feedUrl: 'https://www.abc.net.au/news/feed/51120/rss.xml', isTrusted: true },
     { name: 'Sydney Morning Herald', feedUrl: 'https://www.smh.com.au/rss/feed.xml', isTrusted: true },
-    { name: 'The Australian', feedUrl: 'https://www.theaustralian.com.au/feed/', isTrusted: true },
   ];
 
   // Canada — English + French
@@ -285,7 +287,7 @@ async function main() {
     { name: 'Spiegel Online', feedUrl: 'https://www.spiegel.de/schlagzeilen/index.rss', isTrusted: true },
     { name: 'Die Zeit', feedUrl: 'https://newsfeed.zeit.de/index', isTrusted: true },
     { name: 'Süddeutsche Zeitung', feedUrl: 'https://rss.sueddeutsche.de/rss/Topthemen', isTrusted: true },
-    { name: 'Deutsche Welle German', feedUrl: 'https://rss.dw.com/rdf/rss-de-all', isTrusted: true },
+    { name: 'Deutsche Welle German', feedUrl: 'https://rss.dw.com/xml/rss-de-all', isTrusted: true },
   ];
 
   // France — French
@@ -390,7 +392,7 @@ async function main() {
 
   // International English
   const internationalSources = [
-    { name: 'Deutsche Welle English', feedUrl: 'https://rss.dw.com/rdf/rss-en-all', isTrusted: true },
+    { name: 'Deutsche Welle English', feedUrl: 'https://rss.dw.com/xml/rss-en-all', isTrusted: true },
     { name: 'France 24 English', feedUrl: 'https://www.france24.com/en/rss', isTrusted: true },
     { name: 'RT International', feedUrl: 'https://www.rt.com/rss/', isTrusted: false },
     { name: 'Al Jazeera English', feedUrl: 'https://www.aljazeera.com/xml/rss/all.xml', isTrusted: true },
@@ -416,12 +418,9 @@ async function main() {
   const worldConflictSources = [
     { name: 'Reuters World News', feedUrl: 'https://feeds.reuters.com/reuters/worldNews', isTrusted: true },
     { name: 'BBC World News Global', feedUrl: 'https://feeds.bbci.co.uk/news/world/rss.xml', isTrusted: true },
-    { name: 'Guardian World', feedUrl: 'https://www.theguardian.com/world/rss', isTrusted: true },
-    { name: 'AP World News', feedUrl: 'https://rsshub.app/apnews/topics/apf-intlnews', isTrusted: true },
     { name: 'France 24 World', feedUrl: 'https://www.france24.com/en/rss', isTrusted: true },
-    { name: 'DW World', feedUrl: 'https://rss.dw.com/rdf/rss-en-world', isTrusted: true },
+    { name: 'DW World', feedUrl: 'https://rss.dw.com/xml/rss-en-world', isTrusted: true },
     { name: 'Middle East Eye', feedUrl: 'https://www.middleeasteye.net/rss', isTrusted: false },
-    { name: 'The Wire World', feedUrl: 'https://thewire.in/category/world/feed', isTrusted: true },
   ];
 
   // Business / Finance feeds

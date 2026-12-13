@@ -27,6 +27,11 @@ export function isModelNotFoundMessage(msg: string): boolean {
   return /\b404\b|no longer available|models\/[\w.\-]+ is not found|model\b.{0,60}\bnot found|not found for api version|not supported for generatecontent/i.test(msg);
 }
 
+/** 502/503/504 and overload copy are transient. They are not a hard quota stop. */
+export function isTransientGeminiMessage(msg: string): boolean {
+  return /\b502\b|\b503\b|\b504\b|\bunavailable\b|high demand|overloaded|econnreset|etimedout|socket hang up/i.test(msg);
+}
+
 export function classifyAiError(err: unknown): AiErrorKind {
   const msg = String((err as { message?: string } | null)?.message ?? err ?? '');
   if (err instanceof GeminiModelUnavailableError) return 'model_not_found';

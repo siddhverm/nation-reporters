@@ -56,7 +56,7 @@ async function fetchPublishedByLanguage(lang: string): Promise<FeedArticle[]> {
 export async function fetchArticlesForUiLanguage(
   langInput: string,
   _options: { strictLanguageOnly?: boolean } = {},
-): Promise<{ articles: FeedArticle[]; notice: string | null }> {
+): Promise<{ articles: FeedArticle[]; notice: string | null; failed?: boolean }> {
   const lang = normalizeUiLanguage(langInput);
 
   try {
@@ -92,6 +92,7 @@ export async function fetchArticlesForUiLanguage(
     return {
       articles: [],
       notice: 'Live feed temporarily unavailable. Check that the API is running.',
+      failed: true,
     };
   }
 }

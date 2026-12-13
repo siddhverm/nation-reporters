@@ -134,6 +134,20 @@ Check: `\d articles` lists the three `*_published_idx` indexes; `SELECT indexrel
 
 Public lists are also cached for `PUBLIC_LIST_CACHE_TTL_MS` (default 60000 ms; Redis + 30 s in-memory, cleared on CMS article writes).
 
+## 5c. English publishing stall (20261213* migrations)
+
+Applied automatically by `npx prisma migrate deploy` before the API listens. No extra server command.
+
+* `20261213180000_archive_english_raw_backlog` sets every **existing** English `ingested_articles` row that is still `RAW` to `SKIPPED`. That does **not** publish them. The rows stay so URL/hash dedup keeps rejecting them. Only stories ingested after this migration can be published. The API also refuses any ingested row with `fetchedAt` before 2026-12-13T00:00:00Z.
+* `20261213180100_articles_published_lang_recent_idx` adds two partial indexes on published articles (`language, publishedAt, createdAt` and `publishedAt, createdAt`). They are ordinary `CREATE INDEX` statements (a short write lock while they build, then the API starts). Public list totals are also capped at 2000 rows so a cold English homepage does not `COUNT(*)` the whole table.
+* `20261213180200_repair_dead_english_feeds` retargets Deutsche Welle `rdf` URLs to `xml`, turns off feeds that still fail with a browser User-Agent, and inserts BBC section feeds plus The Hindu entertainment if those URLs are missing.
+
+Feeds **deactivated** (verified dead or non-RSS even with a browser User-Agent): AP News and AP World (`rsshub.app`, Cloudflare), The Australian, The Wire World (HTML, not a feed), The Guardian UK, Guardian World. Deutsche Welle RDF URLs are rewritten to `https://rss.dw.com/xml/...` (leftover RDF rows are deactivated). A later hard 403, “feed not recognized”, or unparseable XML still auto-disables that source.
+
+Feeds **added** when missing: BBC News, BBC Politics, BBC Business, BBC Entertainment, BBC Technology, The Hindu entertainment.
+
+Docker healthchecks for `api` and `web` call `node` against `/api/v1/health/live` and `/`. The images do not include `curl`. Recreate the containers (`docker compose -f docker-compose.server.yml up -d`) so the new healthcheck config is picked up; no nginx change.
+
 ## 6. Image takedown runbook (copyright request)
 ```bash
 cd /opt/nation-reporters

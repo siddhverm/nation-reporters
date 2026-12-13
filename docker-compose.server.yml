@@ -59,10 +59,11 @@ services:
     command: sh -c "npx prisma migrate deploy && node dist/main"
     restart: unless-stopped
     healthcheck:
-      test: ['CMD', 'curl', '-f', 'http://localhost:3001/api/v1/health']
+      test: ['CMD', 'node', '-e', "fetch('http://127.0.0.1:3001/api/v1/health/live').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 30s
       timeout: 10s
       retries: 3
+      start_period: 40s
 
   web:
     build:
@@ -82,10 +83,11 @@ services:
       - api
     restart: unless-stopped
     healthcheck:
-      test: ['CMD', 'curl', '-f', 'http://localhost:3000/']
+      test: ['CMD', 'node', '-e', "fetch('http://127.0.0.1:3000/').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 30s
       timeout: 10s
       retries: 3
+      start_period: 40s
 
   # ── Optional object storage for story pictures (not started by the default deploy) ──
   # Start once:  docker compose -f docker-compose.server.yml --profile storage up -d minio minio-init
