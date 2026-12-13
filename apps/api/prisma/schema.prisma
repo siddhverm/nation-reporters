@@ -252,10 +252,21 @@ model IngestedSource {
   isTrusted      Boolean   @default(false)
   rightsMetadata Json?
   lastFetchedAt  DateTime?
+  /// Consecutive fetch failures. Reset to 0 on a successful fetch. Three strikes deactivates the source.
+  fetchFailures  Int       @default(0)
 
   articles IngestedArticle[]
 
   @@map("ingested_sources")
+}
+
+/// One row, written by the deploy migration. Items fetched before publishNotBefore are the
+/// pre-fix RAW backlog and must not be published.
+model IngestionGuard {
+  id               Int      @id
+  publishNotBefore DateTime
+
+  @@map("ingestion_guard")
 }
 
 model IngestedArticle {

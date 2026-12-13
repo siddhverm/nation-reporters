@@ -104,36 +104,53 @@ export default function HomePage() {
     const load = () => {
       const lang = uiLang;
       const cacheKey = `nr-home-cache-${lang}`;
-      setLoading(true);
+      const readCache = (): Article[] | null => {
+        if (typeof window === 'undefined') return null;
+        try {
+          const raw = localStorage.getItem(cacheKey);
+          if (!raw) return null;
+          const parsed = JSON.parse(raw) as Article[];
+          return Array.isArray(parsed) && parsed.length > 0 ? parsed : null;
+        } catch {
+          return null;
+        }
+      };
+      const cachedNow = readCache();
+      if (cachedNow) {
+        setArticles(withFallbackArticles(cachedNow));
+        setDataNotice(null);
+        setLoading(false);
+      } else {
+        setLoading(true);
+      }
 
       const fetchArticles = async (): Promise<Article[]> => {
         try {
-          const { articles, notice } = await fetchArticlesForUiLanguage(lang);
-          if (notice) setDataNotice(notice);
-          else setDataNotice(null);
+          const { articles, notice, unavailable } = await fetchArticlesForUiLanguage(lang);
           if (articles.length > 0) {
+            if (notice) setDataNotice(notice);
+            else setDataNotice(null);
             if (typeof window !== 'undefined') {
               localStorage.setItem(cacheKey, JSON.stringify(articles.slice(0, 120)));
             }
             return withFallbackArticles(articles as Article[]);
           }
-          if (typeof window !== 'undefined') {
+          if (unavailable) {
+            const cached = readCache();
+            if (cached) {
+              setDataNotice('Live feed temporarily unavailable; showing last successful update.');
+              return withFallbackArticles(cached);
+            }
+          } else if (typeof window !== 'undefined') {
             localStorage.removeItem(cacheKey);
           }
-        } catch { /* fall through */ }
+          if (notice) setDataNotice(notice);
+        } catch { /* fall through to cache */ }
 
-        if (typeof window !== 'undefined') {
-          const cached = localStorage.getItem(cacheKey);
-          if (cached) {
-            try {
-              const parsed = JSON.parse(cached) as Article[];
-              if (Array.isArray(parsed) && parsed.length > 0) {
-                setDataNotice('Live feed temporarily unavailable; showing last successful update.');
-                return withFallbackArticles(parsed);
-              }
-            } catch { /* ignore */ }
-            localStorage.removeItem(cacheKey);
-          }
+        const cached = readCache();
+        if (cached) {
+          setDataNotice('Live feed temporarily unavailable; showing last successful update.');
+          return withFallbackArticles(cached);
         }
         setDataNotice(
           lang === 'en'

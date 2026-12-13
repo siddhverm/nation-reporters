@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { GoogleGenerativeAI, GenerativeModel } from '@google/generative-ai';
 import { DEFAULT_TEXT_FALLBACKS, DEFAULT_TEXT_MODEL, ModelSelector, classifyAiError, parseModelList } from '../../common/gemini-models.util';
+import { isTransientAiMessage } from '../../common/transient-ai.util';
 
 @Injectable()
 export class GeminiClient {
@@ -13,6 +14,8 @@ export class GeminiClient {
   private readonly logger = new Logger(GeminiClient.name);
   private lastCallAt = 0;
   private readonly minIntervalMs = 4500; // 15 RPM free tier → 1 req per 4s
+  /** Base delay for 502/503/504 backoff (tests set this to 0). */
+  private retryBaseMs = 2000;
 
   constructor(private readonly config: ConfigService) {
     const candidates = parseModelList(
@@ -66,10 +69,15 @@ export class GeminiClient {
           // Fail fast so ingestion can immediately switch to raw publishing path.
           throw err;
         }
-        if (is429 && attempt < retries) {
-          const backoff = Math.pow(2, attempt + 1) * 5000; // 10s, 20s, 40s
-          this.logger.warn(`Rate limited — retrying in ${backoff / 1000}s (attempt ${attempt + 1}/${retries})`);
-          await new Promise((r) => setTimeout(r, backoff));
+        const transient = isTransientAiMessage(msg);
+        if ((is429 || transient) && attempt < retries) {
+          const backoff = is429
+            ? Math.pow(2, attempt + 1) * 5000 // 10s, 20s, 40s
+            : Math.min(8000, this.retryBaseMs * Math.pow(2, attempt)); // 2s, 4s, 8s
+          this.logger.warn(
+            `${transient && !is429 ? 'Gemini transient error' : 'Rate limited'} — retrying in ${backoff / 1000}s (attempt ${attempt + 1}/${retries})`,
+          );
+          if (backoff > 0) await new Promise((r) => setTimeout(r, backoff));
           continue;
         }
         throw err;

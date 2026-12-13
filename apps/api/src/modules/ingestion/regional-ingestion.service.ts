@@ -3,6 +3,7 @@ import { ArticleStatus } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { IngestionCronService } from './cron/ingestion-cron.service';
 import { REGIONAL_FEED_SOURCES, REGIONAL_TARGET_LANGS } from './regional-feed-sources';
+import { DEAD_FEED_URLS } from './dead-feed-urls';
 
 export type RegionalBootstrapResult = {
   ran: boolean;
@@ -55,6 +56,7 @@ export class RegionalIngestionService {
     );
 
     for (const src of REGIONAL_FEED_SOURCES) {
+      if (DEAD_FEED_URLS.has(src.feedUrl)) continue;
       await this.prisma.ingestedSource.upsert({
         where: { feedUrl: src.feedUrl },
         update: { isActive: true, language: src.language, isTrusted: src.isTrusted },
@@ -71,7 +73,7 @@ export class RegionalIngestionService {
     }
 
     await this.prisma.ingestedSource.updateMany({
-      where: { language: { in: [...REGIONAL_TARGET_LANGS] } },
+      where: { language: { in: [...REGIONAL_TARGET_LANGS] }, feedUrl: { notIn: [...DEAD_FEED_URLS] } },
       data: { isActive: true },
     });
 

@@ -1,6 +1,7 @@
 import { PrismaClient } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
 import { detectFeedSourceLanguage } from '../modules/ingestion/source-language.util';
+import { DEAD_FEED_URLS } from '../modules/ingestion/dead-feed-urls';
 
 const prisma = new PrismaClient();
 
@@ -129,6 +130,11 @@ async function main() {
     { name: 'Hindustan Times - India', feedUrl: 'https://www.hindustantimes.com/feeds/rss/india-news/rssfeed.xml', isTrusted: true },
     { name: 'India Today - India', feedUrl: 'https://www.indiatoday.in/rss/home', isTrusted: true },
     { name: 'BBC World News', feedUrl: 'https://feeds.bbci.co.uk/news/world/rss.xml', isTrusted: false },
+    { name: 'BBC News India', feedUrl: 'https://feeds.bbci.co.uk/news/world/asia/india/rss.xml', isTrusted: true },
+    { name: 'BBC News Politics', feedUrl: 'https://feeds.bbci.co.uk/news/politics/rss.xml', isTrusted: true },
+    { name: 'BBC News Business', feedUrl: 'https://feeds.bbci.co.uk/news/business/rss.xml', isTrusted: true },
+    { name: 'BBC News Technology', feedUrl: 'https://feeds.bbci.co.uk/news/technology/rss.xml', isTrusted: true },
+    { name: 'BBC News Entertainment', feedUrl: 'https://feeds.bbci.co.uk/news/entertainment_and_arts/rss.xml', isTrusted: true },
   ];
 
   // RSS Feed Sources — Hindi
@@ -466,15 +472,16 @@ async function main() {
 
   for (const src of allSources) {
     const language = src.language ?? detectFeedSourceLanguage(src.name);
+    const isActive = !DEAD_FEED_URLS.has(src.feedUrl);
     await prisma.ingestedSource.upsert({
       where: { feedUrl: src.feedUrl },
-      update: { isActive: true, language, isTrusted: src.isTrusted },
+      update: { isActive, language, isTrusted: src.isTrusted },
       create: {
         name: src.name,
         feedUrl: src.feedUrl,
         type: 'rss',
         language,
-        isActive: true,
+        isActive,
         isTrusted: src.isTrusted,
         rightsMetadata: { note: 'AI-rewritten summaries only. Original content credited to source.' },
       },
@@ -482,8 +489,12 @@ async function main() {
   }
 
   // Re-enable regional feeds that ingestion may have auto-disabled after transient RSS errors.
+  // Known-dead URLs stay off (see dead-feed-urls.ts).
   await prisma.ingestedSource.updateMany({
-    where: { language: { in: ['bn', 'ta', 'gu', 'pa', 'ur', 'te', 'kn', 'ml', 'hi', 'mr'] } },
+    where: {
+      language: { in: ['bn', 'ta', 'gu', 'pa', 'ur', 'te', 'kn', 'ml', 'hi', 'mr'] },
+      feedUrl: { notIn: [...DEAD_FEED_URLS] },
+    },
     data: { isActive: true },
   });
 

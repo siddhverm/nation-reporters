@@ -302,6 +302,25 @@ export class ArticlesService {
     let data: Array<{ id: string; language?: string | null; title?: string | null; publishedAt?: Date | null }>;
     let total: number;
 
+    if (languageNorm && omitBody && !authorId && !hasVideo) {
+      const fast = await this.tryFastPublicList({
+        status: status ?? ArticleStatus.PUBLISHED,
+        language: languageNorm,
+        categoryId,
+        skip: (p - 1) * take,
+        take,
+      });
+      if (fast) {
+        data = fast.rows as typeof data;
+        total = fast.total;
+        const sanitizedFast = data.map((row) => {
+          const clean = sanitizeArticleListItem(row) as Record<string, unknown>;
+          return exposeForAudience(clean, row, audience);
+        });
+        return { data: sanitizedFast, total, page: p, limit: take };
+      }
+    }
+
     if (languageNorm && omitBody) {
       const taggedWhere: Prisma.ArticleWhereInput = { ...baseWhere, language: languageNorm };
       const tagged = await this.prisma.article.findMany({
@@ -316,7 +335,7 @@ export class ArticlesService {
 
       if (data.length < take) {
         const seen = new Set(data.map((r) => r.id));
-        const poolTake = Math.min(Math.max(take * 6, 300), 600);
+        const poolTake = Math.min(Math.max(take * 2, 40), 120);
         const pool = await this.prisma.article.findMany({
           where: baseWhere,
           take: poolTake,
@@ -480,6 +499,86 @@ export class ArticlesService {
   private getCountryFeedRedisKey(cacheKey: string): string {
     // v6: payloads are scrubbed of publisher mentions / page boilerplate at read time (v5: image reference + origin, no raw media rows / publisher URLs).
     return `country-feed:v6:${cacheKey}`;
+  }
+
+  /**
+   * Homepage list: index-ordered page of ids first, then a 150-row join, with the excerpt cut in SQL.
+   * The previous query joined provenance and counted every historical English row before LIMIT, which
+   * is what made `language=en&limit=150&omitBody=true` take 25–60s. Returns null when raw SQL isn't
+   * available (unit-test doubles) so the Prisma findMany path still runs.
+   */
+  private async tryFastPublicList(args: {
+    status: ArticleStatus;
+    language: string;
+    categoryId?: string;
+    skip: number;
+    take: number;
+  }): Promise<{ rows: Array<Record<string, unknown>>; total: number } | null> {
+    const raw = (this.prisma as unknown as { $queryRaw?: (q: unknown) => Promise<unknown> }).$queryRaw;
+    if (typeof raw !== 'function') return null;
+    const categoryId = args.categoryId ?? null;
+    try {
+      const listSql = categoryId
+        ? Prisma.sql`
+          WITH page AS (
+            SELECT id FROM articles
+            WHERE status = CAST(${args.status} AS "ArticleStatus")
+              AND language = ${args.language}
+              AND "categoryId" = ${categoryId}
+            ORDER BY "publishedAt" DESC NULLS LAST, "createdAt" DESC NULLS LAST
+            LIMIT ${args.take} OFFSET ${args.skip}
+          )
+          SELECT a.id, a.title,
+                 CASE WHEN a.excerpt IS NULL THEN NULL ELSE LEFT(a.excerpt, 1800) END AS excerpt,
+                 a.slug, a."publishedAt", a."categoryId", a.language, a.status, a."imageOrigin",
+                 p."sourceName" AS "provSourceName", p."sourceUrl" AS "provSourceUrl"
+          FROM page
+          JOIN articles a ON a.id = page.id
+          LEFT JOIN content_provenance p ON p."articleId" = a.id
+          ORDER BY a."publishedAt" DESC NULLS LAST, a."createdAt" DESC NULLS LAST`
+        : Prisma.sql`
+          WITH page AS (
+            SELECT id FROM articles
+            WHERE status = CAST(${args.status} AS "ArticleStatus")
+              AND language = ${args.language}
+            ORDER BY "publishedAt" DESC NULLS LAST, "createdAt" DESC NULLS LAST
+            LIMIT ${args.take} OFFSET ${args.skip}
+          )
+          SELECT a.id, a.title,
+                 CASE WHEN a.excerpt IS NULL THEN NULL ELSE LEFT(a.excerpt, 1800) END AS excerpt,
+                 a.slug, a."publishedAt", a."categoryId", a.language, a.status, a."imageOrigin",
+                 p."sourceName" AS "provSourceName", p."sourceUrl" AS "provSourceUrl"
+          FROM page
+          JOIN articles a ON a.id = page.id
+          LEFT JOIN content_provenance p ON p."articleId" = a.id
+          ORDER BY a."publishedAt" DESC NULLS LAST, a."createdAt" DESC NULLS LAST`;
+      const countSql = categoryId
+        ? Prisma.sql`
+          SELECT COUNT(*)::int AS count FROM articles
+          WHERE status = CAST(${args.status} AS "ArticleStatus")
+            AND language = ${args.language}
+            AND "categoryId" = ${categoryId}`
+        : Prisma.sql`
+          SELECT COUNT(*)::int AS count FROM articles
+          WHERE status = CAST(${args.status} AS "ArticleStatus")
+            AND language = ${args.language}`;
+      const [listed, counted] = await Promise.all([
+        raw.call(this.prisma, listSql) as Promise<Array<Record<string, unknown>>>,
+        raw.call(this.prisma, countSql) as Promise<Array<{ count: number }>>,
+      ]);
+      const rows = listed.map((row) => {
+        const { provSourceName, provSourceUrl, ...rest } = row;
+        const provenance = provSourceName || provSourceUrl
+          ? { sourceName: provSourceName ?? null, sourceUrl: provSourceUrl ?? null }
+          : null;
+        return { ...rest, provenance };
+      });
+      const total = Number(counted[0]?.count ?? rows.length);
+      return { rows, total: Number.isFinite(total) ? total : rows.length };
+    } catch (err) {
+      this.logger.warn(`public list sql failed, using prisma: ${(err as Error).message}`);
+      return null;
+    }
   }
 
   private async generateSlug(title: string): Promise<string> {

@@ -95,7 +95,10 @@ export type OverlapLimits = {
   maxRunChars: number;
 };
 
-export const DEFAULT_OVERLAP_LIMITS: OverlapLimits = { maxRatio: 0.25, maxRunWords: 12, maxRunChars: 36 };
+// Same-language English rewrites share stock phrasing (names, dates, "the government said").
+// 0.25 / 12 words was rejecting those drafts as too_similar while translations into another
+// script sailed through. 0.35 / 16 still rejects a pasted paragraph (ratio near 1, run of the whole body).
+export const DEFAULT_OVERLAP_LIMITS: OverlapLimits = { maxRatio: 0.35, maxRunWords: 16, maxRunChars: 40 };
 
 const MIN_GRAMS_FOR_RATIO = 8;
 
