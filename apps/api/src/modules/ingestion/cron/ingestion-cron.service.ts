@@ -31,6 +31,15 @@ import { heldPlaceholderText, parseRawFallbackMode } from '../../../common/held-
 import { scrubSourceLabels } from '../../../common/reader-summary.util';
 import { containsSourceMention, isOutletOnlyText, scrubSourceMentions, sourceNameVariants } from '../../../common/source-scrub.util';
 import { resolveUniqueArticleSlug } from '../../../common/slug.util';
+import { browserFetch } from '../../../common/browser-fetch.util';
+import { SafeFetchError } from '../../../common/safe-fetch.util';
+import { isTransientGeminiMessage } from '../../../common/gemini-models.util';
+import {
+  attrUrl,
+  feedXmlFromBody,
+  isPreFixIngestedBacklog,
+  orderSourcesFairly,
+} from '../feed-scheduling.util';
 
 type CategorySlug =
   | 'india'
@@ -73,8 +82,8 @@ export class IngestionCronService {
   private readonly skipAiIngestion: boolean;
   /** Set when Gemini returns 429/quota — raw publish for the rest of this run. */
   private aiQuotaExhausted = false;
-  /** DRAFT stories held this run because the AI rewrite was unavailable/rejected. */
-  private heldThisRun = 0;
+  /** DRAFT stories held this run, per language, when the AI rewrite was unavailable/rejected. */
+  private readonly heldByLang = new Map<string, number>();
   private readonly maxHeldDraftsPerRun: number;
 
   constructor(
@@ -258,14 +267,18 @@ export class IngestionCronService {
   async runScheduledIngestion() {
     this.logger.log('Scheduled ingestion started');
     this.aiQuotaExhausted = this.skipAiIngestion;
-    this.heldThisRun = 0;
+    this.heldByLang.clear();
     if (this.skipAiIngestion) {
       this.logger.log('INGESTION_SKIP_AI enabled — skipping Gemini; stories use the safe held fallback (RAW_FALLBACK_MODE)');
     }
     const sources = await this.prisma.ingestedSource.findMany({ where: { isActive: true } });
-    const sorted = this.sortSourcesForIngestion(sources as IngestedSourceRow[]);
+    const sorted = orderSourcesFairly(sources as IngestedSourceRow[]);
 
     for (const source of sorted) {
+      if (this.aiQuotaExhausted) {
+        this.logger.warn('Gemini quota exhausted — stopping the run so later feeds are tried next time');
+        break;
+      }
       const remainingByCategory: RemainingQuota = {
         india: this.maxPerCategory,
         world: this.maxPerCategory,
@@ -276,10 +289,11 @@ export class IngestionCronService {
         tech: this.maxPerCategory,
       };
       try {
-        await this.fetchSource(source, {
+        const result = await this.fetchSource(source, {
           remainingByCategory,
           maxItemsPerSource: this.maxItemsPerSource,
         });
+        if (result.stopRun) break;
       } catch (err) {
         const message = (err as Error)?.message ?? 'Unknown source fetch error';
         this.logger.error(`Failed to fetch source ${source.name}: ${message}`);
@@ -346,11 +360,12 @@ export class IngestionCronService {
           .map((m: { $?: { url?: string } }) => m?.$?.url)
       : [fromMediaGroup?.$?.url];
     const mediaContent = item['media:content'];
-    const mediaIsImage = !mediaContent?.$?.type || String(mediaContent.$.type).startsWith('image');
+    const mediaType = mediaContent?.$?.type;
+    const mediaIsImage = !mediaType || String(mediaType).startsWith('image');
     return pickStrongestImageUrl(
       [
-        mediaIsImage ? mediaContent?.$?.url : null,
-        item['media:thumbnail']?.$?.url,
+        mediaIsImage ? attrUrl(mediaContent) : null,
+        attrUrl(item['media:thumbnail']),
         ...groupUrls,
         item.enclosure?.type?.startsWith('image') ? item.enclosure.url : null,
         item['ht:image']?.['$']?.url,
@@ -373,7 +388,7 @@ export class IngestionCronService {
   }
 
   private extractVideo(item: any): string | null {
-    const mediaUrl = item['media:content']?.$.url ?? item.enclosure?.url;
+    const mediaUrl = attrUrl(item['media:content']) ?? (typeof item.enclosure?.url === 'string' ? item.enclosure.url : null);
     const mediaType = item['media:content']?.$.type ?? item.enclosure?.type ?? '';
     if (mediaUrl && String(mediaType).startsWith('video')) return mediaUrl;
     if (item.link && /youtube\.com|youtu\.be|vimeo\.com/i.test(item.link)) return item.link;
@@ -383,7 +398,7 @@ export class IngestionCronService {
   async fetchSource(
     source: { id: string; feedUrl: string; name: string; language?: string | null },
     options?: { remainingByCategory?: RemainingQuota; maxItemsPerSource?: number },
-  ) {
+  ): Promise<{ ingested: number; stopRun?: boolean }> {
     const feed = await this.parseFeedWithRetry(source.feedUrl, source.name);
     let ingested = 0;
 
@@ -394,7 +409,13 @@ export class IngestionCronService {
     // Scan latest items and publish quota-eligible stories across sections
     const items = (feed.items ?? []).slice(0, this.maxFeedItemsScan);
 
+    let stopRun = false;
     for (const item of items) {
+      if (this.aiQuotaExhausted) {
+        this.logger.warn(`${source.name}: Gemini quota exhausted — leaving remaining items for the next run`);
+        stopRun = true;
+        break;
+      }
       const titlePlain = this.rssPlainLine(item.title ?? '') || (item.title ?? '').replace(/<[^>]+>/g, ' ').trim();
       const categorySlug = this.detectCategorySlug(titlePlain || (item.title ?? ''), source.name);
       if (!categorySlug) continue;
@@ -443,32 +464,39 @@ export class IngestionCronService {
         });
 
         let publishedOk = false;
-        if (this.aiQuotaExhausted) {
-          publishedOk = await this.publishRaw(ingestedArticle, source, rssImageUrl);
-        } else {
-          try {
-            const article = await this.ai.processIngestedArticle(ingestedArticle.id, {
-              language: articleLang,
-              sourceVideoUrl: sourceVideoUrl ?? undefined,
-              imageUrl: rssImageUrl,
-              forceAutoPublish: true,
-              allowedCategories: ['india', 'world', 'politics', 'business', 'sports', 'entertainment', 'tech'],
-            });
-            if (article) publishedOk = true;
-          } catch (aiErr) {
-            if (this.isGeminiQuotaError(aiErr)) {
-              this.aiQuotaExhausted = true;
-              this.logger.warn(
-                'Gemini quota exhausted — remaining items are held (source text is never published)',
-              );
-            }
+        try {
+          const article = await this.ai.processIngestedArticle(ingestedArticle.id, {
+            language: articleLang,
+            sourceVideoUrl: sourceVideoUrl ?? undefined,
+            imageUrl: rssImageUrl,
+            forceAutoPublish: true,
+            allowedCategories: ['india', 'world', 'politics', 'business', 'sports', 'entertainment', 'tech'],
+          });
+          if (article) publishedOk = true;
+        } catch (aiErr) {
+          const aiMessage = (aiErr as Error).message ?? String(aiErr);
+          if (this.isGeminiQuotaError(aiErr)) {
+            this.aiQuotaExhausted = true;
+            await this.releaseIngestedForRetry(ingestedArticle.id);
             this.logger.warn(
-              `AI failed for ${titlePlain.slice(0, 50)}: ${(aiErr as Error).message?.slice(0, 160)} — holding story (source text is not published)`,
+              'Gemini quota exhausted — this item stays eligible next run (source text is never published)',
             );
-            publishedOk = await this.publishRaw(ingestedArticle, source, rssImageUrl);
-            if (!publishedOk) {
-              this.logger.warn(`Raw publish failed after AI error: ${titlePlain.slice(0, 50)}`);
-            }
+            stopRun = true;
+            break;
+          }
+          if (isTransientGeminiMessage(aiMessage)) {
+            await this.releaseIngestedForRetry(ingestedArticle.id);
+            this.logger.warn(
+              `Transient AI error for ${titlePlain.slice(0, 50)}: ${aiMessage.slice(0, 160)} — will retry next run`,
+            );
+            continue;
+          }
+          this.logger.warn(
+            `AI failed for ${titlePlain.slice(0, 50)}: ${aiMessage.slice(0, 160)} — holding story (source text is not published)`,
+          );
+          publishedOk = await this.publishRaw(ingestedArticle, source, rssImageUrl);
+          if (!publishedOk) {
+            this.logger.warn(`Raw publish failed after AI error: ${titlePlain.slice(0, 50)}`);
           }
         }
         if (!publishedOk) continue;
@@ -491,7 +519,17 @@ export class IngestionCronService {
     });
 
     this.logger.log(`${source.name}: ingested ${ingested} new articles`);
-    return { ingested };
+    return { ingested, stopRun };
+  }
+
+  /** Drop a row created in this run so dedup does not block a later attempt. Never used on the archived backlog. */
+  private async releaseIngestedForRetry(id: string): Promise<void> {
+    await this.prisma.contentProvenance.deleteMany({ where: { ingestedArticleId: id } }).catch((err) => {
+      this.logger.warn(`release provenance ${id}: ${(err as Error).message}`);
+    });
+    await this.prisma.ingestedArticle.delete({ where: { id } }).catch((err) => {
+      this.logger.warn(`release ingested ${id}: ${(err as Error).message}`);
+    });
   }
 
   private isGeminiQuotaError(err: unknown): boolean {
@@ -499,13 +537,36 @@ export class IngestionCronService {
     return /429|quota exceeded|too many requests/i.test(m);
   }
 
+  private feedErrorMessage(err: unknown): string {
+    if (err instanceof SafeFetchError && err.code === 'http_status' && err.status) {
+      return `Status code ${err.status}`;
+    }
+    return (err as Error)?.message ?? 'Unknown feed error';
+  }
+
+  private async loadFeedXml(feedUrl: string): Promise<string> {
+    const res = await browserFetch(feedUrl, 'page', {
+      timeoutMs: 20_000,
+      maxBytes: 2_000_000,
+      accept: 'application/rss+xml, application/rdf+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.8',
+      headers: { 'Accept-Encoding': 'identity' },
+    });
+    return feedXmlFromBody(res.body);
+  }
+
   private async parseFeedWithRetry(feedUrl: string, sourceName: string) {
+    const parse = async () => this.parser.parseString(await this.loadFeedXml(feedUrl));
     try {
-      return await this.parser.parseURL(feedUrl);
+      return await parse();
     } catch (firstErr) {
-      this.logger.warn(`Feed parse failed, retrying once for ${sourceName}: ${(firstErr as Error).message}`);
+      const message = this.feedErrorMessage(firstErr);
+      this.logger.warn(`Feed parse failed, retrying once for ${sourceName}: ${message}`);
       await new Promise((resolve) => setTimeout(resolve, 800));
-      return this.parser.parseURL(feedUrl);
+      try {
+        return await parse();
+      } catch (err) {
+        throw new Error(this.feedErrorMessage(err));
+      }
     }
   }
 
@@ -521,9 +582,13 @@ export class IngestionCronService {
       msg.includes('status code 451') ||
       msg.includes('status code 522') ||
       msg.includes('status code 530') ||
+      msg.includes('status code 403') ||
       msg.includes('enotfound') ||
       msg.includes('getaddrinfo') ||
-      msg.includes('attribute without value')
+      msg.includes('attribute without value') ||
+      msg.includes('feed not recognized') ||
+      msg.includes('unable to parse xml') ||
+      msg.includes("reading 'url'")
     );
   }
 
@@ -614,13 +679,20 @@ export class IngestionCronService {
       sourceTitle: string;
       body: string;
       publishedAt: Date | null;
+      fetchedAt?: Date | null;
     },
     source: { name: string; language?: string | null },
     imageUrl?: string,
   ): Promise<boolean> {
+    if (isPreFixIngestedBacklog(ingestedArticle.fetchedAt)) {
+      this.logger.warn('publishRaw: pre-fix RAW backlog excluded — not publishing');
+      return false;
+    }
+    const langForCap = normalizeLanguageCode(resolveSourceFeedLanguage(source));
     const mode = parseRawFallbackMode(this.config.get<string>('RAW_FALLBACK_MODE'));
-    if (mode === 'draft' && this.heldThisRun >= this.maxHeldDraftsPerRun) {
-      this.logger.warn(`publishRaw: held-draft cap (${this.maxHeldDraftsPerRun}) reached this run — leaving item RAW`);
+    const heldForLang = this.heldByLang.get(langForCap) ?? 0;
+    if (mode === 'draft' && heldForLang >= this.maxHeldDraftsPerRun) {
+      this.logger.warn(`publishRaw: held-draft cap (${this.maxHeldDraftsPerRun}) reached for language=${langForCap} this run — leaving item RAW`);
       return false;
     }
     const adminUser =
@@ -700,7 +772,7 @@ export class IngestionCronService {
     }
 
     if (!publish) {
-      this.heldThisRun++;
+      this.heldByLang.set(langForCap, heldForLang + 1);
       this.logger.warn(`held as DRAFT (no AI rewrite): ${title.slice(0, 60)}`);
       // The ingested row stays RAW so the story can be rewritten later.
       return false;
@@ -758,26 +830,6 @@ export class IngestionCronService {
       if (!t.match(/world|international|foreign|washington|beijing|moscow|ukraine|gaza|israel|united nations|संयुक्त राष्ट्र/)) return 'india';
     }
     return 'world';
-  }
-
-  /**
-   * Trusted regional feeds first; each source gets its own per-run quotas so early English feeds
-   * cannot exhaust budgets and block Bengali / Gujarati / Punjabi / Urdu publishers.
-   */
-  private sortSourcesForIngestion(sources: IngestedSourceRow[]): IngestedSourceRow[] {
-    const langRank = (code: string | null | undefined): number => {
-      const c = (code || 'en').toLowerCase().split(/[-_]/)[0] ?? 'en';
-      const tier0 = new Set(['bn', 'gu', 'pa', 'ur', 'ml', 'ta', 'te', 'kn', 'hi', 'mr']);
-      if (tier0.has(c)) return 0;
-      if (c !== 'en') return 1;
-      return 2;
-    };
-    return [...sources].sort((a, b) => {
-      if (a.isTrusted !== b.isTrusted) return a.isTrusted ? -1 : 1;
-      const lr = langRank(a.language) - langRank(b.language);
-      if (lr !== 0) return lr;
-      return (a.name || '').localeCompare(b.name || '', 'en');
-    });
   }
 
   private async detectCategory(title: string, sourceName = ''): Promise<{ id: string } | null> {

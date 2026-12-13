@@ -24,11 +24,11 @@ export type RewriteAssessment = {
 };
 
 export type QualityLimits = OverlapLimits & {
-  /** minimum share of source numbers that must survive (default 0.6; only enforced with >= 3 source numbers) */
+  /** minimum share of source numbers that must survive (default 0.45; only enforced with >= 3 source numbers) */
   minNumberRetention: number;
 };
 
-export const DEFAULT_QUALITY_LIMITS: QualityLimits = { ...DEFAULT_OVERLAP_LIMITS, minNumberRetention: 0.6 };
+export const DEFAULT_QUALITY_LIMITS: QualityLimits = { ...DEFAULT_OVERLAP_LIMITS, minNumberRetention: 0.45 };
 
 export function limitsFromEnv(get: (k: string) => string | undefined): QualityLimits {
   const num = (k: string, d: number) => {

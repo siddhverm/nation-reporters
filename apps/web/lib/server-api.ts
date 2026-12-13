@@ -17,7 +17,7 @@ export async function serverApiFetch(path: string, init?: RequestInit & { next?:
     try {
       const res = await fetch(`${base}${path.startsWith('/') ? path : `/${path}`}`, {
         ...init,
-        signal: init?.signal ?? AbortSignal.timeout(Number(process.env.API_PROXY_TIMEOUT_MS ?? 8000)),
+        signal: init?.signal ?? AbortSignal.timeout(Number(process.env.API_PROXY_TIMEOUT_MS ?? 20000)),
       });
       if (res.ok) return res;
       if (res.status === 404) return null;

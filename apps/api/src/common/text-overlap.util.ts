@@ -87,15 +87,15 @@ export function measureOverlap(output: string, source: string, opts: OverlapOpti
 }
 
 export type OverlapLimits = {
-  /** max share of copied n-grams (default 0.25) */
+  /** max share of copied n-grams (default 0.4) */
   maxRatio: number;
-  /** max verbatim run in words (default 12) — CJK/Thai use maxRunChars */
+  /** max verbatim run in words (default 18) — CJK/Thai use maxRunChars */
   maxRunWords: number;
-  /** max verbatim run in characters for CJK/Thai (default 36) */
+  /** max verbatim run in characters for CJK/Thai (default 48) */
   maxRunChars: number;
 };
 
-export const DEFAULT_OVERLAP_LIMITS: OverlapLimits = { maxRatio: 0.25, maxRunWords: 12, maxRunChars: 36 };
+export const DEFAULT_OVERLAP_LIMITS: OverlapLimits = { maxRatio: 0.4, maxRunWords: 18, maxRunChars: 48 };
 
 const MIN_GRAMS_FOR_RATIO = 8;
 

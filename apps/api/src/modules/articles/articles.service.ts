@@ -312,7 +312,7 @@ export class ArticlesService {
         select: select!,
       });
       data = tagged;
-      total = await this.prisma.article.count({ where: taggedWhere });
+      total = await this.countListed(taggedWhere, audience);
 
       if (data.length < take) {
         const seen = new Set(data.map((r) => r.id));
@@ -352,7 +352,7 @@ export class ArticlesService {
           orderBy: { createdAt: 'desc' },
           include: include!,
         });
-      total = await this.prisma.article.count({ where });
+      total = await this.countListed(where, audience);
     }
     const page = p;
     const limit = take;
@@ -363,6 +363,18 @@ export class ArticlesService {
     });
 
     return { data: sanitized, total, page, limit };
+  }
+
+  /**
+   * Public feeds must not `COUNT(*)` every matching row. English is most of the table, and that
+   * count was a sequential scan of the JSON heap (25–60s). A capped id probe stops after 2000
+   * index hits. Staff lists still use an exact count.
+   */
+  private async countListed(where: Prisma.ArticleWhereInput, audience: Audience): Promise<number> {
+    if (audience !== 'public') return this.prisma.article.count({ where });
+    const cap = 2000;
+    const rows = await this.prisma.article.findMany({ where, select: { id: true }, take: cap });
+    return rows.length;
   }
 
   async findOne(idOrSlug: string, audience: Audience = 'staff') {
