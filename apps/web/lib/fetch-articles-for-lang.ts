@@ -56,7 +56,7 @@ async function fetchPublishedByLanguage(lang: string): Promise<FeedArticle[]> {
 export async function fetchArticlesForUiLanguage(
   langInput: string,
   _options: { strictLanguageOnly?: boolean } = {},
-): Promise<{ articles: FeedArticle[]; notice: string | null }> {
+): Promise<{ articles: FeedArticle[]; notice: string | null; unavailable?: boolean }> {
   const lang = normalizeUiLanguage(langInput);
 
   try {
@@ -92,6 +92,7 @@ export async function fetchArticlesForUiLanguage(
     return {
       articles: [],
       notice: 'Live feed temporarily unavailable. Check that the API is running.',
+      unavailable: true,
     };
   }
 }
@@ -104,7 +105,7 @@ export async function fetchCategoryArticlesForUiLanguage(
     excludeCategoryId?: string;
     strictLanguageOnly?: boolean;
   } = {},
-): Promise<{ articles: FeedArticle[]; notice: string | null }> {
+): Promise<{ articles: FeedArticle[]; notice: string | null; unavailable?: boolean }> {
   const lang = normalizeUiLanguage(langInput);
   const label = options.sectionLabel ?? 'this section';
   const catQ = options.categoryId ? `&categoryId=${options.categoryId}` : '';
@@ -149,7 +150,11 @@ export async function fetchCategoryArticlesForUiLanguage(
       return { articles: primary, notice: null };
     }
   } catch {
-    /* fall through */
+    return {
+      articles: [],
+      notice: `Live feed temporarily unavailable for ${label}.`,
+      unavailable: true,
+    };
   }
 
   return {

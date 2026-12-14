@@ -11,7 +11,7 @@ const TARGETS = (process.env.API_PROXY_TARGETS ?? process.env.API_PROXY_TARGET ?
   .map((s) => s.trim())
   .filter(Boolean);
 
-const REQUEST_TIMEOUT_MS = Number(process.env.API_PROXY_TIMEOUT_MS ?? 8000);
+const REQUEST_TIMEOUT_MS = Number(process.env.API_PROXY_TIMEOUT_MS ?? 20000);
 const STALE_TTL_MS = Number(process.env.API_PROXY_STALE_TTL_MS ?? 900000);
 
 type ProxyCacheEntry = {

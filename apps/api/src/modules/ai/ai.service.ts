@@ -5,6 +5,7 @@ import { GeminiClient } from './gemini.client';
 import { scrubSourceMentionsInTitle } from '../../common/source-scrub.util';
 import { titleTooShort } from './rewrite-quality.util';
 import { classifyAiError, shortReason, type AiErrorKind } from '../../common/gemini-models.util';
+import { isTransientAiMessage } from '../../common/transient-ai.util';
 import {
   fetchArticlePlainText,
   MIN_SOURCE_ARTICLE_PLAIN_CHARS,
@@ -119,6 +120,9 @@ export class AiService {
     let missingNumbers: string[] = [];
     let tokens = 0;
     let last: { data: RewriteResult; assessment: RewriteAssessment } | null = null;
+    // A draft that is original wording but dropped some numbers is publishable (flagged). Prefer it over a later
+    // attempt that copied the source just to stuff the numbers back in — that pattern was rejecting English.
+    let bestOriginal: { data: RewriteResult; assessment: RewriteAssessment } | null = null;
     // Words of the source bound the body length: a short item must not be padded into a long article.
     const sourceWords = body.split(/\s+/).filter(Boolean).length;
     const maxLongWords = Math.max(150, Math.min(this.maxLongWords, Math.round(sourceWords * 0.9) + 60));
@@ -148,6 +152,8 @@ export class AiService {
       if (assessment.ok) {
         return { data, tokensUsed: tokens, assessment, attempts: attempt, needsReview: false };
       }
+      const hardFail = assessment.problems.some((p) => p === 'empty' || p === 'too_similar' || p === 'names_source');
+      if (!hardFail) bestOriginal = { data, assessment };
       this.logger.warn(
         `rewrite attempt ${attempt}/${this.maxRewriteAttempts} rejected: ${assessment.problems.join(',')}` +
           (assessment.worstField ? ` (field=${assessment.worstField} overlap=${assessment.worst?.ratio.toFixed(2)} run=${assessment.worst?.longestRun})` : ''),
@@ -158,6 +164,15 @@ export class AiService {
       missingNumbers = assessment.numbers.missing;
     }
 
+    if (bestOriginal) {
+      return {
+        data: bestOriginal.data,
+        tokensUsed: tokens,
+        assessment: bestOriginal.assessment,
+        attempts: this.maxRewriteAttempts,
+        needsReview: true,
+      };
+    }
     const a = last!.assessment;
     if (a.problems.includes('empty') || a.problems.includes('too_similar') || a.problems.includes('names_source')) {
       throw new RewriteRejectedError(
@@ -372,8 +387,12 @@ export class AiService {
       const policyAutoApprove = await this.checkAutoApprove(
         risk.score, risk.confidence, categorySlug,
       );
-      // Facts missing from the rewrite (numbers dropped) → a human checks it before it goes live.
-      const autoApprove = factsNeedReview ? false : options.forceAutoPublish ? true : policyAutoApprove;
+      // Ingestion (forceAutoPublish) still publishes when a few numbers were dropped: holding those
+      // as PENDING_REVIEW is what left English sections empty. A manual rewrite stays in review.
+      const autoApprove = options.forceAutoPublish ? true : factsNeedReview ? false : policyAutoApprove;
+      if (factsNeedReview && autoApprove) {
+        this.logger.warn(`Publishing rewrite that is missing some source numbers (needs review) for ${ingestedArticleId}`);
+      }
 
       if (
         options.allowedCategories?.length &&
@@ -539,8 +558,9 @@ export class AiService {
       this.logger.error(`AI processing failed for ${ingestedArticleId}`, err);
       // Rewrite rejected / quota: keep the row RAW so it can be rewritten later; never leave source text public.
       const kind = classifyAiError(err);
-      // a retired model (config problem) or quota must not permanently SKIP the item: keep it RAW
-      const retryable = err instanceof RewriteRejectedError || kind === 'quota' || kind === 'model_not_found';
+      const transient = isTransientAiMessage(String((err as Error)?.message ?? err));
+      // a retired model, quota, or a transient 503 must not permanently SKIP the item: keep it RAW
+      const retryable = err instanceof RewriteRejectedError || kind === 'quota' || kind === 'model_not_found' || transient;
       await this.prisma.ingestedArticle.update({
         where: { id: ingestedArticleId },
         data: { status: retryable ? 'RAW' : 'SKIPPED' },

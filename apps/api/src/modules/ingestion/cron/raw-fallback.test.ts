@@ -73,6 +73,27 @@ describe('raw fallback when the AI rewrite is unavailable/rejected', () => {
     expect(created).toHaveLength(2);
   });
 
+  it('held-draft cap is per language, so English hitting the cap does not block Hindi', async () => {
+    const { svc, created } = make({ RAW_FALLBACK_MAX_DRAFTS_PER_RUN: '1' });
+    await svc.publishRaw({ ...ingested(), id: 'en1' }, source('en'));
+    await svc.publishRaw({ ...ingested(), id: 'en2' }, source('en'));
+    await svc.publishRaw({ ...ingested(), id: 'hi1' }, source('hi'));
+    expect(created.map((c) => c.language)).toEqual(['en', 'hi']);
+  });
+
+  it('does not create an article for an item fetched before the publish cutoff', async () => {
+    const { svc, created, prisma } = make();
+    prisma.ingestionGuard = {
+      findUnique: jest.fn(async () => ({ id: 1, publishNotBefore: new Date('2099-01-01T00:00:00.000Z') })),
+    };
+    const ok = await (svc as any).publishRaw(
+      { ...ingested(), id: 'old', fetchedAt: new Date('2026-10-19T00:00:00.000Z') },
+      source('en'),
+    );
+    expect(ok).toBe(false);
+    expect(created).toHaveLength(0);
+  });
+
   it('an outlet-only headline is replaced and the source body is still not stored', async () => {
     const { svc, created } = make({ RAW_FALLBACK_MODE: 'placeholder' });
     const ok = await svc.publishRaw({ ...ingested(), sourceTitle: 'Daily Planet Gazette' }, source());

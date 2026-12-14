@@ -89,6 +89,12 @@ describe('AiService.rewriteWithQualityGate (mocked Gemini)', () => {
     const { svc } = make([{}, {}]);
     await expect(svc.rewriteWithQualityGate(SOURCE_TITLE, SOURCE_BODY, 'en')).rejects.toBeInstanceOf(RewriteRejectedError);
   });
+  it('keeps an original draft that dropped numbers instead of a later copied attempt', async () => {
+    const { svc } = make([lostNumbers, copied]);
+    const r = await svc.rewriteWithQualityGate(SOURCE_TITLE, SOURCE_BODY, 'en');
+    expect(r.needsReview).toBe(true);
+    expect(r.data.long).toBe(lostNumbers.long);
+  });
   it('dropped numbers: retries with the missing numbers, then flags for human review (original wording is kept)', async () => {
     const { svc, prompts } = make([lostNumbers, lostNumbers]);
     const r = await svc.rewriteWithQualityGate(SOURCE_TITLE, SOURCE_BODY, 'en');

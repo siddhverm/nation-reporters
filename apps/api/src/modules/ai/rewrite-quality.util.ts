@@ -24,11 +24,13 @@ export type RewriteAssessment = {
 };
 
 export type QualityLimits = OverlapLimits & {
-  /** minimum share of source numbers that must survive (default 0.6; only enforced with >= 3 source numbers) */
+  /** minimum share of source numbers that must survive (default 0.5; only enforced with >= 3 source numbers) */
   minNumberRetention: number;
 };
 
-export const DEFAULT_QUALITY_LIMITS: QualityLimits = { ...DEFAULT_OVERLAP_LIMITS, minNumberRetention: 0.6 };
+// 0.6 dropped English stories that kept the important figures but not every incidental number
+// in the source page. A draft that keeps at least half still publishes; a draft that drops them all does not.
+export const DEFAULT_QUALITY_LIMITS: QualityLimits = { ...DEFAULT_OVERLAP_LIMITS, minNumberRetention: 0.5 };
 
 export function limitsFromEnv(get: (k: string) => string | undefined): QualityLimits {
   const num = (k: string, d: number) => {

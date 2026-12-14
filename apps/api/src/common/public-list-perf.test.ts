@@ -85,6 +85,36 @@ describe('public list cache (articles service)', () => {
     expect(redis.setJson).toHaveBeenCalledWith(expect.stringMatching(/^articles-list:v1:/), expect.anything(), 60000);
   });
 
+  it('public english omitBody list uses the index-aligned SQL path when $queryRaw exists', async () => {
+    const queries: string[] = [];
+    const row = {
+      id: 'a1', title: 'Relief package for farmers', excerpt: 'Short.', slug: 'a1',
+      publishedAt: new Date(), categoryId: null, language: 'en', status: 'PUBLISHED', imageOrigin: null,
+      provSourceName: 'Daily Planet', provSourceUrl: 'https://dailyplanet.example/x',
+    };
+    const $queryRaw = jest.fn(async (q: { strings: string[]; values: unknown[] }) => {
+      const text = q.strings.join(' ');
+      queries.push(text);
+      if (text.includes('COUNT')) return [{ count: 4 }];
+      expect(q.values).toEqual(expect.arrayContaining([150, 0]));
+      expect(text).toContain('NULLS LAST');
+      return [row];
+    });
+    const findMany = jest.fn();
+    const s = new ArticlesService(
+      { article: { findMany, count: jest.fn() }, $queryRaw } as never,
+      { get: () => undefined } as never,
+      { getJson: jest.fn(async () => null), setJson: jest.fn(async () => undefined), delByPrefix: jest.fn() } as never,
+    );
+    const res = await s.findAll({ language: 'en', limit: '150', omitBody: true }, 'public');
+    expect(findMany).not.toHaveBeenCalled();
+    expect(queries.some((q) => q.includes('NULLS LAST') && q.includes('LEFT(a.excerpt, 1800)'))).toBe(true);
+    expect(res.data).toHaveLength(1);
+    expect((res.data[0] as { title: string }).title).toBe('Relief package for farmers');
+    expect(res.total).toBe(4);
+    expect((res.data[0] as { provenance?: unknown }).provenance).toBeUndefined();
+  });
+
   it('staff requests bypass the cache; the list select has no podcastScript', async () => {
     const { s, findMany } = svc();
     await s.findAll({ limit: '5', omitBody: true }, 'staff');

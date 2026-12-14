@@ -79,7 +79,7 @@ export default function CategoryPage() {
         : undefined;
       const worldCat = Array.isArray(cats) ? cats.find((c) => c.slug === 'world') : undefined;
 
-      const { articles: fetched, notice } = await fetchCategoryArticlesForUiLanguage(lang, {
+      const { articles: fetched, notice, unavailable } = await fetchCategoryArticlesForUiLanguage(lang, {
         categoryId: cat?.id,
         sectionLabel: label,
         excludeCategoryId: slug === 'india' ? worldCat?.id : undefined,
@@ -88,9 +88,26 @@ export default function CategoryPage() {
       const list = fetched as Article[];
       if (list.length > 0 && typeof window !== 'undefined') {
         localStorage.setItem(cacheKey, JSON.stringify(list.slice(0, 120)));
+        setDataNotice(notice);
+        setArticles(ensureCategoryVolume(slug, list));
+      } else if (unavailable && typeof window !== 'undefined') {
+        const cached = localStorage.getItem(cacheKey);
+        if (cached) {
+          try {
+            const parsed = JSON.parse(cached) as Article[];
+            if (Array.isArray(parsed) && parsed.length > 0) {
+              setDataNotice('Live feed temporarily unavailable; showing last successful update.');
+              setArticles(ensureCategoryVolume(slug, parsed));
+              return;
+            }
+          } catch { /* ignore */ }
+        }
+        setDataNotice(notice);
+        setArticles(ensureCategoryVolume(slug, list));
+      } else {
+        setDataNotice(notice);
+        setArticles(ensureCategoryVolume(slug, list));
       }
-      setDataNotice(notice);
-      setArticles(ensureCategoryVolume(slug, list));
     } catch {
       if (typeof window !== 'undefined') {
         const cached = localStorage.getItem(cacheKey);

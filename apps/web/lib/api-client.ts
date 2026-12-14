@@ -48,7 +48,7 @@ export async function fetchJsonFromApi<T>(path: string, init?: RequestInit): Pro
   let lastError: Error | null = null;
   for (const base of getApiCandidates()) {
     const controller = new AbortController();
-    const timeoutMs = 12_000;
+    const timeoutMs = 22_000;
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
       const response = await fetch(`${base}${normalizedPath}`, {

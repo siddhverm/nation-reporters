@@ -86,6 +86,19 @@ describe('GeminiClient model fallback', () => {
     await expect(c.generate('p')).rejects.toThrow(/Set GEMINI_MODEL in \.env/);
     expect(calls).toEqual(['x', 'y']);
   });
+  it('retries a transient 503 with backoff and then accepts the next response', async () => {
+    let n = 0;
+    behaviour['gemini-2.5-flash'] = () => {
+      n += 1;
+      if (n === 1) throw new Error('[503 Service Unavailable] This model is currently experiencing high demand');
+      return ok('{"ok":1}')();
+    };
+    const c = new GeminiClient(cfg({ GEMINI_API_KEY: 'k' }));
+    (c as any).minIntervalMs = 0;
+    (c as any).retryBaseMs = 0;
+    expect((await c.generateJson<{ ok: number }>('p')).data).toEqual({ ok: 1 });
+    expect(calls).toEqual(['gemini-2.5-flash', 'gemini-2.5-flash']);
+  });
   it('does not switch model on quota or other errors', async () => {
     behaviour['gemini-2.5-flash'] = () => { throw new Error('[429 Too Many Requests] Quota exceeded for metric free_tier'); };
     const c = new GeminiClient(cfg({ GEMINI_API_KEY: 'k' }));
